@@ -1,0 +1,305 @@
+{
+  "name": "Template Agente com Google Calendar",
+  "description": "Agente IA com capacidade de agendamentos automáticos via Google Calendar",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "agente-calendario",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [-1504, 640],
+      "id": "webhook-recebe-mensagem",
+      "name": "Recebe mensagem"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "telefone",
+              "value": "={{ $json.data.sender }}"
+            },
+            {
+              "id": "a2",
+              "name": "nome",
+              "value": "={{ $json.data.senderName || 'Usuário' }}"
+            },
+            {
+              "id": "a3",
+              "name": "mensagem",
+              "value": "={{ $json.data.text }}"
+            },
+            {
+              "id": "a4",
+              "name": "tipo_mensagem",
+              "value": "={{ $json.data.type }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [-1168, 640],
+      "id": "coleta-dados",
+      "name": "Coleta dados"
+    },
+    {
+      "parameters": {
+        "amount": 7
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [-900, 640],
+      "id": "pausa-7-segundos",
+      "name": "Aguarda 7 segundos"
+    },
+    {
+      "parameters": {
+        "operation": "select",
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "value": "messages",
+          "mode": "list"
+        },
+        "returnAll": true,
+        "where": {
+          "values": [
+            {
+              "column": "sender_id",
+              "condition": "equals",
+              "value": "={{ $('Coleta dados').item.json.telefone }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [-600, 640],
+      "id": "busca-historico",
+      "name": "Busca histórico"
+    },
+    {
+      "parameters": {
+        "fieldsToSummarize": {
+          "values": [
+            {
+              "fieldName": "content"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.summarize",
+      "typeVersion": 1.1,
+      "position": [-350, 640],
+      "id": "agrupa-mensagens",
+      "name": "Agrupa mensagens"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $('AGRUPA MENSAGENS').item.json.concatenated_content }}",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [450, 640],
+      "id": "agente-ia",
+      "name": "Agente IA",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Coleta dados').item.json.telefone }}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [200, 900],
+      "id": "memory-buffer",
+      "name": "Memória de conversa"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [200, 750],
+      "id": "google-gemini-model",
+      "name": "Google Gemini"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "condition": "regex",
+              "value": "agendar|marcar|agendamento|agenda|horário|data",
+              "dataType": "string",
+              "truthy": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.3,
+      "position": [650, 640],
+      "id": "verifica-agendamento",
+      "name": "Detecta solicitação de agendamento"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extrai informações de agendamento da mensagem\nconst mensagem = $('Coleta dados').item.json.mensagem.toLowerCase();\n\n// Padrões para encontrar data e hora\nconst diaRegex = /(?:próximo\\s+)?(?:segunda|terça|quarta|quinta|sexta|sábado|domingo)|\\d{1,2}\\/\\d{1,2}|\\d{1,2} de \\w+/gi;\nconst horaRegex = /\\d{1,2}(?:[:h]\\d{2})?(?:\\s*(?:da|de)\\s*(?:manhã|tarde|noite|madrugada))?/gi;\n\nconst data = mensagem.match(diaRegex)?.[0] || 'Data não especificada';\nconst hora = mensagem.match(horaRegex)?.[0] || '14:00';\nconst titulo = 'Agendamento com ' + $('Coleta dados').item.json.nome;\n\nreturn {\n  data: data,\n  hora: hora,\n  titulo: titulo,\n  telefone: $('Coleta dados').item.json.telefone,\n  nome: $('Coleta dados').item.json.nome\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [850, 500],
+      "id": "extrai-info-agendamento",
+      "name": "Extrai informações"
+    },
+    {
+      "parameters": {
+        "resource": "event",
+        "operation": "create",
+        "calendarId": "primary",
+        "title": "={{ $json.titulo }}",
+        "start": "={{ $json.data + ' ' + $json.hora }}",
+        "end": "={{ $json.data + ' ' + $json.hora + ':00' }}",
+        "description": "Agendado via WhatsApp - Telefone: {{ $json.telefone }}",
+        "options": {
+          "attendees": ["{{ $json.telefone }}@soulforkchatbot.com"]
+        }
+      },
+      "type": "n8n-nodes-base.google",
+      "typeVersion": 2,
+      "position": [1050, 500],
+      "id": "criar-evento-google",
+      "name": "Cria evento no Google Calendar"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "msg_agendamento",
+              "name": "mensagem_confirmacao",
+              "value": "Perfeito! Seu agendamento foi confirmado para {{ $json.data }} às {{ $json.hora }}. Você receberá um lembrete no horário agendado. 📅"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1250, 500],
+      "id": "prepara-confirmacao",
+      "name": "Prepara confirmação"
+    },
+    {
+      "parameters": {
+        "resource": "messages-api",
+        "instanceName": "NuCel",
+        "remoteJid": "={{ $json.telefone }}",
+        "messageText": "={{ $json.mensagem_confirmacao || $('Agente IA').item.json.output }}",
+        "options_message": {}
+      },
+      "type": "n8n-nodes-evolution-api.evolutionApi",
+      "typeVersion": 1,
+      "position": [1450, 500],
+      "id": "envia-whatsapp",
+      "name": "Envia resposta WhatsApp"
+    },
+    {
+      "parameters": {
+        "content": "## 🔗 Fluxo com Google Calendar\n\n### Componentes principais:\n\n1. **Webhook** - Recebe mensagens do Evolution API\n2. **Coleta** - Extrai dados do usuário\n3. **Agente IA** - Processa a mensagem com Gemini\n4. **Switch** - Detecta solicitações de agendamento\n5. **Extrai Info** - Busca data, hora e detalhes\n6. **Google Calendar** - Cria evento automaticamente\n7. **Confirmação** - Envia mensagem ao usuário\n8. **WhatsApp** - Retorna resposta\n\n### Configurações necessárias:\n\n- **Google Calendar API**: Conecte sua conta Google\n- **Evolution API**: Configure webhook URL\n- **PostgreSQL**: Base de dados para histórico\n- **Google Gemini**: Chave API para IA\n\n### Como funciona:\n\nQuando o usuário menciona palavras-chave como \"agendar\", \"marcar\", \"data\", o sistema automaticamente:\n1. Extrai a data e hora da mensagem\n2. Cria um evento no Google Calendar\n3. Confirma ao usuário via WhatsApp",
+        "height": 500,
+        "width": 400,
+        "color": 2
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [-1900, 300],
+      "typeVersion": 1,
+      "id": "info-template",
+      "name": "Documentação"
+    },
+    {
+      "parameters": {
+        "content": "⚠️ **IMPORTANTE**\n\nAntes de usar este template:\n\n1. Execute o nó PostgreSQL para criar as tabelas\n2. Configure as credenciais do Google Calendar\n3. Configure as credenciais do Evolution API\n4. Configure o Google Gemini API\n5. Teste o webhook\n\nPara mais informações, consulte a documentação do n8n.",
+        "height": 400,
+        "width": 350,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [-1900, 900],
+      "typeVersion": 1,
+      "id": "aviso-setup",
+      "name": "Setup necessário"
+    }
+  ],
+  "connections": {
+    "webhook-recebe-mensagem": {
+      "main": [[{"node": "coleta-dados", "type": "main", "index": 0}]]
+    },
+    "coleta-dados": {
+      "main": [[{"node": "pausa-7-segundos", "type": "main", "index": 0}]]
+    },
+    "pausa-7-segundos": {
+      "main": [[{"node": "busca-historico", "type": "main", "index": 0}]]
+    },
+    "busca-historico": {
+      "main": [[{"node": "agrupa-mensagens", "type": "main", "index": 0}]]
+    },
+    "agrupa-mensagens": {
+      "main": [[{"node": "agente-ia", "type": "main", "index": 0}]]
+    },
+    "agente-ia": {
+      "main": [[{"node": "verifica-agendamento", "type": "main", "index": 0}]]
+    },
+    "memory-buffer": {
+      "ai_memory": [[{"node": "agente-ia", "type": "ai_memory", "index": 0}]]
+    },
+    "google-gemini-model": {
+      "ai_languageModel": [[{"node": "agente-ia", "type": "ai_languageModel", "index": 0}]]
+    },
+    "verifica-agendamento": {
+      "main": [
+        [{"node": "extrai-info-agendamento", "type": "main", "index": 0}],
+        [{"node": "envia-whatsapp", "type": "main", "index": 0}]
+      ]
+    },
+    "extrai-info-agendamento": {
+      "main": [[{"node": "criar-evento-google", "type": "main", "index": 0}]]
+    },
+    "criar-evento-google": {
+      "main": [[{"node": "prepara-confirmacao", "type": "main", "index": 0}]]
+    },
+    "prepara-confirmacao": {
+      "main": [[{"node": "envia-whatsapp", "type": "main", "index": 0}]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [
+    {
+      "name": "SoulFork",
+      "id": "soulFork-calendar"
+    }
+  ]
+}
